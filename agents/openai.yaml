@@ -1,0 +1,4 @@
+interface:
+  display_name: "上下文瘦身"
+  short_description: "按需读取大文件、搜索结果和测试日志，减少长任务的上下文占用"
+  default_prompt: "使用 $context-lite 节省上下文，按需查阅代码与日志并保留验证结果。"
