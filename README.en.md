@@ -7,14 +7,14 @@ Find failures in long logs and give Codex line numbers it can follow back to the
 The test suite generates a 10,000-line log with an error in the middle. Here is an excerpt from the output of `node scripts/ctx.mjs log build.log` for that fixture.
 
 ```text
-[log scanned=10000 suspect=2 shown=15 omitted=9985 clipped=0 bytes=268886->570 tokens~67222->143 saved~67079 (99.8%)]
+[log scanned=10000 suspect=2 shown=21 omitted=9979 clipped=0 bytes=268886->756 tokens~67222->189 saved~67033 (99.7%)]
 …
 5101 ERROR 订单校验失败
 …
 10000 Suite complete, 1 failed
 ```
 
-This example keeps the failure and the final count in 570 bytes, down from 268,886. Savings vary by input. Token counts are estimates.
+This example keeps the failure, surrounding events and final count in 756 bytes, down from 268,886. Savings vary by input. Token counts are estimates. This test does not measure how well a model understands a project.
 
 ## Install
 
@@ -34,9 +34,29 @@ New installations use `~/.agents/skills/context-lite`. If you already use `$CODE
 
 ## Automatic output control
 
-**For one log**, run `node scripts/ctx.mjs auto build.log` from the repository root. Inputs up to 6,000 bytes pass through unchanged, with no extra statistics. Larger inputs become numbered summaries that prioritize likely errors, nearby lines and the end of the log. Omit the file name to read standard input.
+Run `node scripts/ctx.mjs auto build.log` from the repository root. Inputs up to 6,000 bytes pass through unchanged, with no extra statistics. Larger inputs follow these rules.
 
-**For Codex tools across projects**, opt in to a user-level budget.
+- Files ending in `.log` get a diagnostic summary. Other files, including source, configuration, documentation and patches, are paged in order. Use `log` explicitly for logs with other extensions.
+- Omit the file name to read standard input. Three or more lines starting with levels such as INFO, WARN or ERROR trigger log selection. Other streams are paged. This heuristic can misclassify input, so use `read` on a file for code review.
+- Log summaries prioritize likely causes, early warnings, first and last failures and the final lines. They also try to preserve the first change after three or more lines differing only in numbers. Follow line numbers back to the original to check for missing causes.
+
+### Read a complete section
+
+Locate a symbol with `find`, then read the definition, callers and tests. This example assumes the first page returned `next=102:37`. Substitute the cursor from your own output.
+
+```sh
+node scripts/ctx.mjs find src/app.ts handleLogin
+node scripts/ctx.mjs read src/app.ts 80 165
+node scripts/ctx.mjs read src/app.ts 102:37 165
+```
+
+`next` points to the first undisplayed position. Only lines too large for an empty page are split. Lines and columns start at one and columns count Unicode code points. Keep the original last line when resuming. Omit it to read through the end of the file. For `nextMatch=120`, pass 120 as the final argument to `find`. Search again if the file changes. Pages normalize line endings and strip terminal controls. Use the original for byte-level comparisons.
+
+The CLI does not infer function boundaries or dependencies. Read through the end of the definition and check its callers and constraints before editing.
+
+### Optional global limit
+
+For large patch reviews or cross-file changes, prefer the default installation. The following optional budget applies to Codex tools across projects.
 
 ```sh
 node install.mjs --auto

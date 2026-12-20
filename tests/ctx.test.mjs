@@ -1,7 +1,8 @@
 import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 const skill = process.argv[2] || fileURLToPath(new URL('../', import.meta.url));
 const ctx = join(skill, 'scripts', 'ctx.mjs');
@@ -65,8 +66,73 @@ for (const n of [512, 1024, 6000, 12000, 65536]) {
   const raw = ('😀'.repeat(800)+'\n').repeat(120);
   const output = check(['--bytes', String(n), 'read', '-', '1', '120'], raw);
   assert(!output.includes('�'));
-  assert.match(output.split('\n')[0], /omitted=[1-9].*clipped=[1-9]/);
+  assert.match(output.split('\n')[0], /omitted=[1-9].*next=\d+/);
+  if (n >= 6000) assert(output.includes('1 ' + '😀'.repeat(800) + '\n'));
   assert.match(check(['--bytes', String(n), 'find', '-', '校验'], log), /订单校验失败/);
+}
+
+// Page through source without skipped characters, dangling surrogates or duplicate lines.
+const original = ['function example() {', '  const msg = "' + 'A😀中文'.repeat(111) + '";',
+  '', '\treturn msg;', '}'];
+const rebuilt = [];
+let cursor = '1';
+for (let i = 0; cursor && i < 20; i++) {
+  const page = check(['--bytes','512','read','-',cursor,'5'],original.join('\r\n'));
+  const [header,...rows] = page.trimEnd().split('\n');
+  for (const row of rows) {
+    const [,num,col,part] = row.match(/^(\d+)(?::(\d+))? (.*)$/);
+    const index = Number(num)-1;
+    if (!col) assert.equal(index, rebuilt.length);
+    else assert.equal(Number(col), Array.from(rebuilt[index]).length + 1);
+    rebuilt[index] = (rebuilt[index] || '') + part;
+  }
+  cursor = header.match(/ next=(\d+(?::\d+)?)/)?.[1];
+}
+assert.deepEqual(rebuilt, original);
+assert(!cursor);
+assert.match(check(['read','-','1:8'], 'abc', 2), /Column/);
+assert.match(check(['read','-','1:0'], 'abc', 2), /ctx.mjs/);
+assert.match(check(['read','-','2'], 'abc\ndef'), /2 def/);
+const longCode = 'const config = "' + 'a'.repeat(1200) + '";';
+assert(check(['read','-','1','1'],longCode).includes(longCode));
+
+const noisy = Array.from({length:5000}, (_,i) =>
+  i === 199 ? 'Using fallback profile: offline' : i === 349 ? 'WARN: cache invalid' :
+  i === 455 ? 'Caused by: certificate expired' : i === 4900 ? 'ERROR unable to start' :
+  'INFO polling ' + i).join('\n');
+const evidence = check(['auto','-'], noisy);
+for (const clue of ['200 Using fallback', '350 WARN', '456 Caused by', '4901 ERROR', '4906 INFO']) {
+  assert(evidence.includes(clue), clue);
+}
+const errors = Array.from({length:1000},(_,i) => 'ERROR test ' + i);
+errors[740] = '根因：存储空间不足';
+const flooded = check(['--bytes','1024','log','-'], errors.join('\n'));
+assert.match(flooded,/1 ERROR test 0\n/);
+assert.match(flooded,/741 根因/);
+assert.match(flooded,/1000 ERROR test 999/);
+const stderr = check(['run',process.execPath,'-e',
+  'console.log("output\\n".repeat(2000));console.error("disk quota exceeded");process.exitCode=9'], '', 9);
+assert.match(stderr, /! disk quota exceeded/);
+const many = 'find me\n'.repeat(80);
+const firstPage = check(['--bytes','512','find','-','find me'], many);
+const nextMatch = firstPage.match(/nextMatch=(\d+)/)[1];
+assert.equal(+nextMatch, firstPage.match(/find me/g).length + 1);
+assert(check(['find','-','find me',nextMatch], many).includes('\n' + nextMatch + ' find me\n'));
+const temp = mkdtempSync(join(tmpdir(),'context-lite-input-'));
+try {
+  for (const ext of ['ts','json','md','diff','txt','log']) {
+    const file = join(temp,'sample.' + ext);
+    writeFileSync(file,noisy);
+    const result = check(['auto',file]);
+    if (ext === 'log') assert.equal(result,evidence);
+    else {
+      assert.match(result, /next=\d+/);
+      assert(!result.includes('4901 ERROR'));
+      assert(result.includes('1 INFO polling 0\n2 INFO polling 1'));
+    }
+  }
+} finally {
+  rmSync(temp, { recursive:true, force:true });
 }
 assert(readFileSync(src,'utf8').includes('scripts/ctx.mjs'));
 console.log(count, 'checks passed');
