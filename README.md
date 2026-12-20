@@ -1,86 +1,81 @@
 # context-lite
 
-A dependency-free Codex skill and Node.js CLI for reading large files and noisy logs in small, numbered excerpts.
+**简体中文** · [English](README.en.md) · [MIT](LICENSE)
 
-让 Codex 先看相关片段，再根据行号回查原文。适合排查测试失败、阅读大文件和控制命令输出。脚本默认每次最多返回 6,000 个 UTF-8 字节，可按需调整。它不会改变模型的上下文窗口，也不会自动拦截所有命令。
+让 Codex 从长日志里找到报错，按行号回到原文。只需 Node.js 18+，没有第三方依赖，无需 API 密钥。
 
-## 快速体验
+例如，测试脚本生成了一万行日志，在中间插入一条中文报错。运行 `node scripts/ctx.mjs log build.log` 时会看到这样的摘要（节选）。
 
-需要 Git 和 Node.js 18 或更高版本，推荐使用仍受支持的 LTS 版本。无需 npm 安装或 API 密钥。
+```text
+[log scanned=10000 suspect=2 shown=15 omitted=9985 clipped=0 bytes=268886->570 tokens~67222->143 saved~67079 (99.8%)]
+…
+5101 ERROR 订单校验失败
+…
+10000 Suite complete, 1 failed
+```
+
+该样例保留了错误和末尾统计，输出从 268,886 字节降到 570 字节。实际效果取决于输入，Token 数仅供估算。
+
+## 安装
+
+[下载 ZIP](https://github.com/8y5wzz88k6-hue/context-lite/archive/refs/heads/main.zip) 并解压。Windows 用户可以双击 **install.cmd**。也可以在 Windows、macOS 或 Linux 终端中运行以下命令。
 
 ```sh
 git clone https://github.com/8y5wzz88k6-hue/context-lite.git
 cd context-lite
-node scripts/ctx.mjs find SKILL.md "name: context-lite"
+node install.mjs
 ```
 
-输出包含命中行和相邻两行。首行会报告扫描、命中、显示、省略和截短的行数。
+安装器只复制技能文件，默认不修改全局配置。新开一个 Codex 会话试试。
 
-```text
-[find scanned=21 matches=1 shown=4 omitted=17 clipped=0]
-1 ---
-2 name: context-lite
-3 description: 为长任务、大仓库排查、长日志和大量搜索结果节省上下文。用户提到省 token、精简上下文或上下文快满时使用。
-4 ---
-```
+> $context-lite 从 build.log 找出最早的失败原因，给出行号和验证步骤。
 
-## 安装到 Codex
+默认安装在 `~/.agents/skills/context-lite`。旧版已装在 `$CODEX_HOME/skills/context-lite` 时会继续使用原位置。`CODEX_HOME` 默认为 `~/.codex`。升级时先更新源码，再执行 `node install.mjs --upgrade`。有变化的文件会在原目录保留带随机后缀的 `.bak` 备份。可加 `--dry-run` 预览。
 
-在仓库根目录执行与你的系统对应的一组命令。仅复制技能所需的三个文件。如果已在其他目录安装同名技能，请保留一份，避免重复显示。
+## 自动控制输出
 
-**Windows PowerShell**
+**只处理一份日志**。在仓库根目录运行 `node scripts/ctx.mjs auto build.log`。不超过 6,000 字节时原样输出，不附加统计。超出时自动生成带行号的摘要，优先保留疑似错误、相邻行和结尾。省略文件名即可读取标准输入。
 
-```powershell
-$dest = Join-Path $HOME '.agents/skills/context-lite'
-if (Test-Path -LiteralPath $dest) { throw '目标已存在，请先检查已有版本。' }
-New-Item -ItemType Directory -Path $dest -ErrorAction Stop | Out-Null
-Copy-Item -LiteralPath 'SKILL.md','agents','scripts' -Destination $dest -Recurse
-```
-
-**macOS / Linux**
+**让 Codex 对其他工具也限制输出**。这是可选的用户级设置，会影响所有项目。
 
 ```sh
-dest="$HOME/.agents/skills/context-lite"
-mkdir -p "$HOME/.agents/skills" && mkdir "$dest" && cp -R SKILL.md agents scripts "$dest/"
+node install.mjs --auto
 ```
 
-新开一个 Codex 会话，试试这句话。
+这条命令安装技能，并在用户的 `config.toml` 顶部加入 `tool_output_token_limit = 2000`。已有同名设置时保留原值。新会话中，Codex 会对写入历史的单次工具输出应用原生 Token 预算，无需主动调用技能。原生限制可能截断中间信息，不会分析错误或生成统计。它不改变模型窗口，也不压缩已有对话。
 
-> $context-lite 帮我定位这次测试失败的原因，保留报错行和退出码。
-
-想在所有项目中默认使用，可以把下面这句话追加到 Codex 用户目录的 `AGENTS.md`，保留已有内容。默认路径为 `~/.codex/AGENTS.md`。如果已有生效的 `AGENTS.override.md`，请编辑该文件。
+要默认采用按需读取的工作方式，可在用户级 `AGENTS.md` 中追加下面这句，保留已有内容。如果已有生效的 `AGENTS.override.md`，请编辑该文件。
 
 > 默认使用 $context-lite。小任务直接处理，大文件和长日志先看相关片段，证据不足时回查原文。
 
-卸载时移除自己添加的这条指令，并移走安装目录中的 `context-lite` 文件夹。详见 [Codex 技能文档](https://learn.chatgpt.com/docs/build-skills) 和 [全局指令说明](https://learn.chatgpt.com/docs/agent-configuration/agents-md)。
+**撤销限制**。运行 `node install.mjs --disable-auto`，只会移除安装器添加且未被修改的文件头。卸载技能时再移走安装目录，并移除自己添加的默认指令。
 
-## 独立使用命令行
+## 命令行
 
-在仓库根目录运行。文件参数支持 `-`，表示从标准输入读取 UTF-8 文本。
+在仓库根目录运行。文件参数可以写成 `-` 来读取 UTF-8 标准输入。
 
 | 命令 | 用途 |
 | --- | --- |
+| `node scripts/ctx.mjs auto build.log` | 仅在超出预算时生成摘要 |
+| `node scripts/ctx.mjs log build.log` | 始终生成日志摘要和统计 |
 | `node scripts/ctx.mjs read SKILL.md 1 8` | 读取第 1 至 8 行，含首尾 |
-| `node scripts/ctx.mjs find app.log "ERROR" 100` | 从第 100 行开始按字面量查找，区分大小写 |
-| `node scripts/ctx.mjs log build.log` | 优先保留疑似错误和末尾摘要 |
-| `node scripts/ctx.mjs run git status --short` | 执行本机程序并传递退出码，行号后的 `!` 表示标准错误 |
-| `node scripts/ctx.mjs --bytes 12000 log build.log` | 调整输出预算，可选 512 至 65,536 字节 |
+| `node scripts/ctx.mjs find app.log "ERROR" 100` | 从第 100 行按字面量查找，区分大小写 |
+| `node scripts/ctx.mjs run git status --short` | 执行程序，传递退出码，行号后的 `!` 表示标准错误 |
+| `node scripts/ctx.mjs --bytes 12000 --no-stats log build.log` | 调整预算并隐藏节省统计，范围为 512 至 65,536 字节 |
 
-### 使用边界
+### 如何读统计
 
-- `omitted` 表示省略的行数，`clipped` 表示显示时被截短的行数。单行也有长度限制。字节数与模型 token 数并不等价。
-- 日志用关键词筛选，可能误报或漏报。审查补丁、确认测试结果或查看超长行时，请核对原文。管道模式无法获知上游进程退出码。
-- `run` 直接执行指定程序，使用当前用户的权限，不启动 shell，也不提供交互式输入。只运行你信任的命令。标准输出和标准错误按接收顺序合并，跨流顺序可能与原程序不同。
-- 脚本不会自动脱敏。把输出发给模型或分享给他人前，请检查是否含有密钥或个人信息。
+- `bytes` 显示处理前后的字节数，输出计入行号和统计本身。`read` 和 `find` 仅计算实际扫描范围，每行按一个 LF 换行符计算。
+- `tokens~` 将两端字节数分别除以 4 并向上取整。`saved~` 是两者的差，负数说明格式化增加了开销。中文、代码等内容的实际分词可能有明显差异。这不是模型的计费数据。
+- `omitted` 和 `clipped` 分别表示省略的行数和被截短的行数。关键词可能误报或漏报。审查补丁、确认测试结果时请核对原文。
 
-## 验证
+`run` 使用当前用户权限直接执行程序，不启动 shell，不支持交互输入。只运行可信命令。两个输出流按接收顺序合并。管道模式无法恢复上游命令退出码。脚本不自动脱敏，分享前请检查敏感内容。
+
+## 本地验证
 
 ```sh
 node tests/ctx.test.mjs
+node tests/install.test.mjs
 ```
 
-测试会生成 10,000 行模拟日志，检查中间的中文错误、末尾失败统计、字节上限、长行截断和子进程退出码等。该样例的原始输入为 268,886 字节，摘要为 514 字节。不同日志的结果会有差异。
-
-## License
-
-[MIT](LICENSE)
+安装测试使用独立临时目录。参考 [Codex 技能](https://learn.chatgpt.com/docs/build-skills)、[全局指令](https://learn.chatgpt.com/docs/agent-configuration/agents-md) 和 [工具输出预算](https://developers.openai.com/codex/config-reference/#tool_output_token_limit)。

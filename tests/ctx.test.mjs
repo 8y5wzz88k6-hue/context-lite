@@ -21,6 +21,33 @@ assert.match(summary, /5101 ERROR 订单校验失败/);
 assert.match(summary, /10000 Suite complete/);
 assert.match(summary, /5100 INFO processing item 5099/);
 assert.match(summary, /scanned=10000/);
+function verifyCost(result, bytes) {
+  const report = result.match(/bytes=(\d+)->(\d+) tokens~(\d+)->(\d+) saved~(-?\d+)/);
+  assert(report, result.slice(0, 200));
+  const after = Buffer.byteLength(result);
+  assert.deepEqual(report.slice(1).map(Number), [
+    bytes, after, Math.ceil(bytes/4), Math.ceil(after/4), Math.ceil(bytes/4) - Math.ceil(after/4)
+  ]);
+}
+verifyCost(summary, Buffer.byteLength(log));
+console.log(summary.split('\n')[0]);
+for (const small of ['', 'a\r\nb\n末行😀', 'x'.repeat(512), '中'.repeat(170)]) {
+  assert.equal(check(['--bytes','512','auto'], small), small);
+}
+const over = check(['--bytes','512','auto','-'], '中'.repeat(171));
+verifyCost(over, 513);
+const automatic = check(['auto','-'], log);
+verifyCost(automatic, Buffer.byteLength(log));
+assert.match(automatic, /5101 ERROR 订单校验失败/);
+assert.match(automatic, /10000 Suite complete/);
+const tiny = check(['log','-'], 'x');
+verifyCost(tiny, 1);
+assert.match(tiny, /saved~-/);
+verifyCost(check(['read','-', '2','2'], 'skip\r\n中文\r\nskip'), 7);
+verifyCost(check(['find','-', 'ok','2'], 'skip\nok'), 3);
+verifyCost(check(['run',process.execPath,'-e','process.stdout.write("好");process.stderr.write("x")']), 4);
+assert.doesNotMatch(check(['--bytes','512','--no-stats','log','-'], log), /tokens~|saved~/);
+assert.doesNotMatch(check(['--no-stats','--bytes','512','auto'], log), /tokens~|saved~/);
 console.log('Synthetic log, bytes in/out:', Buffer.byteLength(log), Buffer.byteLength(summary));
 const src = join(skill,'SKILL.md');
 assert.match(check(['read', src, '2', '2']), /^\[read scanned=1 .*\]\n2 name: context-lite\n$/);
